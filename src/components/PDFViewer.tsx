@@ -169,6 +169,32 @@ const PDFViewer: React.FC<PDFViewerProps> = ({ file }) => {
           <button onClick={() => addField('signature')} className="px-3 py-2 bg-indigo-500 text-white rounded">Add Signature</button>
         </div>
 
+        <div className="mt-3">
+          <label className="font-semibold">Load Metadata (sidecar JSON)</label>
+          <input type="file" accept="application/json,.json" onChange={async (e) => {
+            const mf = e.target.files?.[0];
+            if (!mf) return;
+            try {
+              const txt = await mf.text();
+              const parsed = JSON.parse(txt);
+              if (Array.isArray(parsed.fields)) {
+                setFields(parsed.fields as Field[]);
+              } else if (Array.isArray(parsed)) {
+                setFields(parsed as Field[]);
+              } else if (parsed && Array.isArray((parsed as any).fields)) {
+                setFields((parsed as any).fields as Field[]);
+              } else {
+                alert('Metadata JSON does not contain a fields array');
+              }
+            } catch (err) {
+              console.error(err);
+              alert('Failed to parse metadata file');
+            }
+            // reset input so same file can be re-selected
+            (e.target as HTMLInputElement).value = '';
+          }} className="mt-1" />
+        </div>
+
         <div>
           <h3 className="font-semibold">Fields</h3>
           <div className="space-y-2 mt-2">
