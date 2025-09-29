@@ -27,6 +27,7 @@ const PDFViewer: React.FC<PDFViewerProps> = ({ file }) => {
   const [fields, setFields] = useState<Field[]>([]);
   const [selectedFieldId, setSelectedFieldId] = useState<string | null>(null);
   const [pdfDataUrl, setPdfDataUrl] = useState<string | null>(null);
+  const [basePdfBytes, setBasePdfBytes] = useState<ArrayBuffer | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [isSigning, setIsSigning] = useState(false);
 
@@ -52,6 +53,8 @@ const PDFViewer: React.FC<PDFViewerProps> = ({ file }) => {
     (async () => {
       try {
         const arr = await file.arrayBuffer();
+        // store original bytes so subsequent saves start from this base (so deleting a field before save will not preserve previous flattened pixels)
+        setBasePdfBytes(arr.slice(0));
         const mod = await import('../utils/pdfUtils');
         const meta = await mod.extractMetadataFromPdf(arr);
         if (meta && Array.isArray(meta.fields)) {
@@ -101,8 +104,8 @@ const PDFViewer: React.FC<PDFViewerProps> = ({ file }) => {
 
   const exportPdf = async () => {
     if (!file) return;
-    const bytes = await file.arrayBuffer();
-  const out = await savePdfWithMetadata(bytes, fields);
+    const bytes = basePdfBytes ?? await file.arrayBuffer();
+    const out = await savePdfWithMetadata(bytes, fields);
   // trigger download
   const blob = new Blob([out as unknown as BlobPart], { type: 'application/pdf' });
     const url = URL.createObjectURL(blob);
@@ -207,7 +210,18 @@ const PDFViewer: React.FC<PDFViewerProps> = ({ file }) => {
                   </div>
                   <div className="space-x-2">
                     <button onClick={() => setSelectedFieldId(f.id)} className="px-2 py-1 bg-gray-200 rounded">Select</button>
-                    <button onClick={() => setFields((s) => s.filter(x => x.id !== f.id))} className="px-2 py-1 bg-red-200 rounded">Delete</button>
+                    <button onClick={() => {
+                      setFields((s) => s.filter(x => x.id !== f.id));
+                      // if deleting the currently selected id, clear selection and any drawn signature
+                      if (selectedFieldId === f.id) {
+                        setSelectedFieldId(null);
+                        const c = canvasRef.current;
+                        if (c) {
+                          const ctx = c.getContext('2d');
+                          if (ctx) ctx.clearRect(0, 0, c.width, c.height);
+                        }
+                      }
+                    }} className="px-2 py-1 bg-red-200 rounded">Delete</button>
                   </div>
                 </div>
                 {selectedFieldId === f.id && (
