@@ -30,6 +30,67 @@ const PDFViewer: React.FC<PDFViewerProps> = ({ file }) => {
   const [basePdfBytes, setBasePdfBytes] = useState<ArrayBuffer | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [isSigning, setIsSigning] = useState(false);
+  const [dragging, setDragging] = useState<{
+    id: string;
+    startX: number;
+    startY: number;
+    initLeft: number;
+    initTop: number;
+    pointerId: number;
+    pageRect: DOMRect;
+  } | null>(null);
+  const [resizing, setResizing] = useState<{
+    id: string;
+    startX: number;
+    startY: number;
+    initWidth: number;
+    initHeight: number;
+    pointerId: number;
+    pageRect: DOMRect;
+  } | null>(null);
+  const [guide, setGuide] = useState<{ page: number; leftPx: number; topPx: number; widthPx: number; heightPx: number } | null>(null);
+
+  // global pointer handlers to update dragging/resizing
+  useEffect(() => {
+    const onPointerMove = (e: PointerEvent) => {
+      if (dragging) {
+        const { id, startX, startY, initLeft, initTop, pageRect } = dragging;
+        const f = fields.find(x => x.id === id);
+        if (!f) return;
+        const rect = pageRect;
+        const dx = (e.clientX - startX) / (rect.width || 1);
+        const dy = (e.clientY - startY) / (rect.height || 1);
+        const newLeft = Math.max(0, Math.min(1, initLeft + dx));
+        const newTop = Math.max(0, Math.min(1, initTop + dy));
+        updateField(id, { left: newLeft, top: newTop });
+        setGuide({ page: f.page, leftPx: newLeft * rect.width, topPx: newTop * rect.height, widthPx: f.width * rect.width, heightPx: f.height * rect.height });
+      } else if (resizing) {
+        const { id, startX, startY, initWidth, initHeight, pageRect } = resizing;
+        const f = fields.find(x => x.id === id);
+        if (!f) return;
+        const rect = pageRect;
+        const dx = (e.clientX - startX) / (rect.width || 1);
+        const dy = (e.clientY - startY) / (rect.height || 1);
+        const newW = Math.max(0.02, Math.min(1, initWidth + dx));
+        const newH = Math.max(0.02, Math.min(1, initHeight + dy));
+        updateField(id, { width: newW, height: newH });
+        setGuide({ page: f.page, leftPx: f.left * rect.width, topPx: f.top * rect.height, widthPx: newW * rect.width, heightPx: newH * rect.height });
+      }
+    };
+
+    const onPointerUp = () => {
+      setDragging(null);
+      setResizing(null);
+      setGuide(null);
+    };
+
+    document.addEventListener('pointermove', onPointerMove);
+    document.addEventListener('pointerup', onPointerUp);
+    return () => {
+      document.removeEventListener('pointermove', onPointerMove);
+      document.removeEventListener('pointerup', onPointerUp);
+    };
+  }, [dragging, resizing, fields]);
 
   const onDocumentLoadSuccess = ({ numPages }: { numPages: number }) => {
     setNumPages(numPages);
@@ -93,6 +154,7 @@ const PDFViewer: React.FC<PDFViewerProps> = ({ file }) => {
 
   const onPageClick = (e: React.MouseEvent, pageIndex: number) => {
     // compute normalized coords relative to page div
+    if (dragging || resizing) return; // ignore clicks while moving/resizing
     const target = e.currentTarget as HTMLElement;
     const rect = target.getBoundingClientRect();
     const x = (e.clientX - rect.left) / rect.width;
@@ -246,7 +308,9 @@ const PDFViewer: React.FC<PDFViewerProps> = ({ file }) => {
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto flex flex-col items-center bg-white">
+        <div className="flex-1 overflow-y-auto flex flex-col items-center bg-white relative">
+          {/* dotted alignment grid overlay (non-interactive) */}
+          <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', backgroundSize: '40px 40px', backgroundImage: `linear-gradient(to right, rgba(0,0,0,0.06) 1px, transparent 1px), linear-gradient(to bottom, rgba(0,0,0,0.06) 1px, transparent 1px)` }} />
         <div className="flex justify-center space-x-4 mb-4 sticky top-0 bg-white z-10 p-2 shadow w-full">
           <button onClick={zoomOut} className="px-4 py-2 bg-blue-500 text-white rounded">Zoom Out</button>
           <button onClick={resetZoom} className="px-4 py-2 bg-gray-500 text-white rounded">Reset</button>
@@ -275,15 +339,55 @@ const PDFViewer: React.FC<PDFViewerProps> = ({ file }) => {
                       renderAnnotationLayer
                     />
 
+                    {/* guide overlay while dragging/resizing */}
+                    {guide && guide.page === index && (
+                      <div style={{ position: 'absolute', left: `${guide.leftPx}px`, top: `${guide.topPx}px`, width: `${guide.widthPx}px`, height: `${guide.heightPx}px`, border: '1px dashed rgba(0,120,255,0.9)', pointerEvents: 'none', boxSizing: 'border-box' }} />
+                    )}
+
                     {/* overlays for fields */}
                     {pageFields.map((pf) => (
-                      <div key={pf.id} style={{ position: 'absolute', pointerEvents: 'auto', left: `${pf.left * 100}%`, top: `${pf.top * 100}%`, width: `${pf.width * 100}%`, transform: 'translateY(0)', }}>
-                        <div className={`border-2 ${selectedFieldId === pf.id ? 'border-blue-600' : 'border-dashed border-gray-400'} bg-white/60 p-1 rounded`}>
-                          {pf.type === 'signature' ? (
-                            pf.value ? <img src={pf.value as string} alt="sig" style={{ maxWidth: '100%', height: pf.height * 600 }} /> : <div className="text-sm text-gray-500">[Signature]</div>
-                          ) : (
-                            <div className="text-sm text-black">{pf.value}</div>
-                          )}
+                      <div key={pf.id}
+                        onPointerDown={(e) => { e.stopPropagation(); e.currentTarget.setPointerCapture?.(e.pointerId); setSelectedFieldId(pf.id); 
+                          // begin drag from wrapper to ensure stable capture
+                          const pageEl = (e.currentTarget as HTMLElement).closest('.pdf-page-placeholder') as HTMLElement | null;
+                          const pageRect = pageEl ? pageEl.getBoundingClientRect() : new DOMRect();
+                          const startX = e.clientX;
+                          const startY = e.clientY;
+                          setDragging({ id: pf.id, startX, startY, initLeft: pf.left, initTop: pf.top, pointerId: e.pointerId, pageRect });
+                          setGuide({ page: pf.page, leftPx: pf.left * (pageRect.width || 1), topPx: pf.top * (pageRect.height || 1), widthPx: pf.width * (pageRect.width || 1), heightPx: pf.height * (pageRect.height || 1) });
+                        }}
+                        style={{ position: 'absolute', pointerEvents: 'auto', left: `${pf.left * 100}%`, top: `${pf.top * 100}%`, width: `${pf.width * 100}%`, transform: 'translateY(0)', zIndex: 30, touchAction: 'none', userSelect: 'none' }}
+                      >
+                        <div
+                          className={`relative ${selectedFieldId === pf.id ? 'outline outline-2 outline-blue-400' : ''}`}
+                          style={{ cursor: 'move', zIndex: 31 }}
+                        >
+                          <div className={`border-2 ${selectedFieldId === pf.id ? 'border-blue-600' : 'border-dashed border-gray-400'} bg-white/90 p-1 rounded`} style={{ pointerEvents: 'auto' }}> 
+                            {pf.type === 'signature' ? (
+                              pf.value ? <img onDoubleClick={() => { setSelectedFieldId(pf.id); startSignature(); }} src={pf.value as string} alt="sig" style={{ maxWidth: '100%', height: pf.height * 600 }} /> : <div onDoubleClick={() => { setSelectedFieldId(pf.id); startSignature(); }} className="text-sm text-gray-500">[Signature]</div>
+                            ) : (
+                              selectedFieldId === pf.id ? (
+                                <input autoFocus value={String(pf.value ?? '')} onPointerDown={(e)=>{ e.stopPropagation(); }} onChange={(e) => updateField(pf.id, { value: e.target.value })} className="w-full border p-1 rounded bg-transparent" />
+                              ) : (
+                                <div className="text-sm text-black">{pf.value}</div>
+                              )
+                            )}
+                          </div>
+
+                          {/* resize handle */}
+                          <div
+                            onPointerDown={(e) => {
+                              e.stopPropagation();
+                              e.currentTarget.setPointerCapture?.(e.pointerId);
+                              const pageEl = (e.currentTarget as HTMLElement).closest('.pdf-page-placeholder') as HTMLElement | null;
+                              const pageRect = pageEl ? pageEl.getBoundingClientRect() : new DOMRect();
+                              const startX = e.clientX;
+                              const startY = e.clientY;
+                              setResizing({ id: pf.id, startX, startY, initWidth: pf.width, initHeight: pf.height, pointerId: e.pointerId, pageRect });
+                              setGuide({ page: pf.page, leftPx: pf.left * (pageRect.width || 1), topPx: pf.top * (pageRect.height || 1), widthPx: pf.width * (pageRect.width || 1), heightPx: pf.height * (pageRect.height || 1) });
+                            }}
+                            style={{ position: 'absolute', right: 0, bottom: 0, width: 12, height: 12, background: 'white', border: '1px solid #cbd5e1', cursor: 'nwse-resize', zIndex: 32 }}
+                          />
                         </div>
                       </div>
                     ))}
