@@ -48,7 +48,9 @@ const PDFViewer: React.FC<PDFViewerProps> = ({ file }) => {
     pointerId: number;
     pageRect: DOMRect;
   } | null>(null);
-  const [guide, setGuide] = useState<{ page: number; leftPx: number; topPx: number; widthPx: number; heightPx: number } | null>(null);
+  const GRID_SIZE = 20; // px grid
+  const SNAP_TOLERANCE_PX = 8; // px tolerance for snapping
+  const [guide, setGuide] = useState<{ page: number; leftPx: number; topPx: number; widthPx: number; heightPx: number; snapX?: number | null; snapY?: number | null } | null>(null);
 
   // global pointer handlers to update dragging/resizing
   useEffect(() => {
@@ -60,10 +62,84 @@ const PDFViewer: React.FC<PDFViewerProps> = ({ file }) => {
         const rect = pageRect;
         const dx = (e.clientX - startX) / (rect.width || 1);
         const dy = (e.clientY - startY) / (rect.height || 1);
-        const newLeft = Math.max(0, Math.min(1, initLeft + dx));
-        const newTop = Math.max(0, Math.min(1, initTop + dy));
+        let newLeft = Math.max(0, Math.min(1, initLeft + dx));
+        let newTop = Math.max(0, Math.min(1, initTop + dy));
+
+        // convert to px to compute snapping
+        const leftPx = newLeft * rect.width;
+        const topPx = newTop * rect.height;
+        const widthPx = f.width * rect.width;
+        const heightPx = f.height * rect.height;
+
+        // possible snap targets (page edges and centers)
+        const targetsX = [0, rect.width / 2, rect.width];
+        const targetsY = [0, rect.height / 2, rect.height];
+
+        // include other fields edges as snap targets
+        fields.forEach((other) => {
+          if (other.id === id || other.page !== f.page) return;
+          const oLeft = other.left * rect.width;
+          const oRight = oLeft + other.width * rect.width;
+          const oCenter = oLeft + (other.width * rect.width) / 2;
+          targetsX.push(oLeft, oRight, oCenter);
+          const oTop = other.top * rect.height;
+          const oBottom = oTop + other.height * rect.height;
+          const oVCenter = oTop + (other.height * rect.height) / 2;
+          targetsY.push(oTop, oBottom, oVCenter);
+        });
+
+        // grid snapping
+        const GRID_SIZE = 20;
+        const SNAP_TOLERANCE_PX = 8;
+
+        let snapX: number | null = null;
+        let snapY: number | null = null;
+
+        // snap left edge and center and right edge against targetsX
+        const candidatesX = [leftPx, leftPx + widthPx / 2, leftPx + widthPx];
+        for (const c of candidatesX) {
+          for (const t of targetsX) {
+            if (Math.abs(c - t) <= SNAP_TOLERANCE_PX) {
+              // compute adjustment to leftPx (align c to t)
+              const delta = t - c;
+              snapX = delta;
+              break;
+            }
+          }
+          if (snapX !== null) break;
+        }
+
+        // snap to grid
+        const gridLeft = Math.round(leftPx / GRID_SIZE) * GRID_SIZE;
+        if (Math.abs(leftPx - gridLeft) <= SNAP_TOLERANCE_PX) snapX = gridLeft - leftPx;
+
+        // vertical snaps
+        const candidatesY = [topPx, topPx + heightPx / 2, topPx + heightPx];
+        for (const c of candidatesY) {
+          for (const t of targetsY) {
+            if (Math.abs(c - t) <= SNAP_TOLERANCE_PX) {
+              const delta = t - c;
+              snapY = delta;
+              break;
+            }
+          }
+          if (snapY !== null) break;
+        }
+        const gridTop = Math.round(topPx / GRID_SIZE) * GRID_SIZE;
+        if (Math.abs(topPx - gridTop) <= SNAP_TOLERANCE_PX) snapY = gridTop - topPx;
+
+        // apply snaps
+        if (snapX !== null) {
+          const adjustedLeftPx = leftPx + snapX;
+          newLeft = adjustedLeftPx / rect.width;
+        }
+        if (snapY !== null) {
+          const adjustedTopPx = topPx + snapY;
+          newTop = adjustedTopPx / rect.height;
+        }
+
         updateField(id, { left: newLeft, top: newTop });
-        setGuide({ page: f.page, leftPx: newLeft * rect.width, topPx: newTop * rect.height, widthPx: f.width * rect.width, heightPx: f.height * rect.height });
+        setGuide({ page: f.page, leftPx: newLeft * rect.width, topPx: newTop * rect.height, widthPx: widthPx, heightPx: heightPx, snapX, snapY });
       } else if (resizing) {
         const { id, startX, startY, initWidth, initHeight, pageRect } = resizing;
         const f = fields.find(x => x.id === id);
@@ -71,10 +147,28 @@ const PDFViewer: React.FC<PDFViewerProps> = ({ file }) => {
         const rect = pageRect;
         const dx = (e.clientX - startX) / (rect.width || 1);
         const dy = (e.clientY - startY) / (rect.height || 1);
-        const newW = Math.max(0.02, Math.min(1, initWidth + dx));
-        const newH = Math.max(0.02, Math.min(1, initHeight + dy));
+        let newW = Math.max(0.02, Math.min(1, initWidth + dx));
+        let newH = Math.max(0.02, Math.min(1, initHeight + dy));
+
+        const leftPx = f.left * rect.width;
+        const topPx = f.top * rect.height;
+        let widthPx = newW * rect.width;
+        let heightPx = newH * rect.height;
+
+        // snap width/height to grid and other field edges
+        const gridW = Math.round(widthPx / GRID_SIZE) * GRID_SIZE;
+        if (Math.abs(widthPx - gridW) <= SNAP_TOLERANCE_PX) {
+          widthPx = gridW;
+          newW = widthPx / rect.width;
+        }
+        const gridH = Math.round(heightPx / GRID_SIZE) * GRID_SIZE;
+        if (Math.abs(heightPx - gridH) <= SNAP_TOLERANCE_PX) {
+          heightPx = gridH;
+          newH = heightPx / rect.height;
+        }
+
         updateField(id, { width: newW, height: newH });
-        setGuide({ page: f.page, leftPx: f.left * rect.width, topPx: f.top * rect.height, widthPx: newW * rect.width, heightPx: newH * rect.height });
+        setGuide({ page: f.page, leftPx: leftPx, topPx: topPx, widthPx: widthPx, heightPx: heightPx });
       }
     };
 
@@ -341,7 +435,16 @@ const PDFViewer: React.FC<PDFViewerProps> = ({ file }) => {
 
                     {/* guide overlay while dragging/resizing */}
                     {guide && guide.page === index && (
-                      <div style={{ position: 'absolute', left: `${guide.leftPx}px`, top: `${guide.topPx}px`, width: `${guide.widthPx}px`, height: `${guide.heightPx}px`, border: '1px dashed rgba(0,120,255,0.9)', pointerEvents: 'none', boxSizing: 'border-box' }} />
+                      <>
+                        <div style={{ position: 'absolute', left: `${guide.leftPx}px`, top: `${guide.topPx}px`, width: `${guide.widthPx}px`, height: `${guide.heightPx}px`, border: '1px dashed rgba(0,120,255,0.9)', pointerEvents: 'none', boxSizing: 'border-box' }} />
+                        {/* snap lines */}
+                        {typeof guide.snapX === 'number' && (
+                          <div style={{ position: 'absolute', left: `${guide.leftPx + guide.snapX}px`, top: 0, bottom: 0, width: 1, background: 'rgba(255,64,64,0.9)', pointerEvents: 'none' }} />
+                        )}
+                        {typeof guide.snapY === 'number' && (
+                          <div style={{ position: 'absolute', top: `${guide.topPx + guide.snapY}px`, left: 0, right: 0, height: 1, background: 'rgba(255,64,64,0.9)', pointerEvents: 'none' }} />
+                        )}
+                      </>
                     )}
 
                     {/* overlays for fields */}
