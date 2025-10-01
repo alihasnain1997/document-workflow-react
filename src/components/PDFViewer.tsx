@@ -51,6 +51,7 @@ const PDFViewer: React.FC<PDFViewerProps> = ({ file }) => {
   const GRID_SIZE = 20; // px grid
   const SNAP_TOLERANCE_PX = 8; // px tolerance for snapping
   const [guide, setGuide] = useState<{ page: number; leftPx: number; topPx: number; widthPx: number; heightPx: number; snapX?: number | null; snapY?: number | null } | null>(null);
+  const isDraggingRef = useRef(false);
 
   // global pointer handlers to update dragging/resizing
   useEffect(() => {
@@ -173,9 +174,12 @@ const PDFViewer: React.FC<PDFViewerProps> = ({ file }) => {
     };
 
     const onPointerUp = () => {
+      // clear dragging/resizing
       setDragging(null);
       setResizing(null);
       setGuide(null);
+      // leave a short-lived flag to suppress the click event that follows a drag
+      setTimeout(() => { isDraggingRef.current = false; }, 50);
     };
 
     document.addEventListener('pointermove', onPointerMove);
@@ -249,6 +253,7 @@ const PDFViewer: React.FC<PDFViewerProps> = ({ file }) => {
   const onPageClick = (e: React.MouseEvent, pageIndex: number) => {
     // compute normalized coords relative to page div
     if (dragging || resizing) return; // ignore clicks while moving/resizing
+    if (isDraggingRef.current) return; // ignore the click event directly after dragging
     const target = e.currentTarget as HTMLElement;
     const rect = target.getBoundingClientRect();
     const x = (e.clientX - rect.left) / rect.width;
@@ -456,6 +461,7 @@ const PDFViewer: React.FC<PDFViewerProps> = ({ file }) => {
                           const pageRect = pageEl ? pageEl.getBoundingClientRect() : new DOMRect();
                           const startX = e.clientX;
                           const startY = e.clientY;
+                          isDraggingRef.current = true;
                           setDragging({ id: pf.id, startX, startY, initLeft: pf.left, initTop: pf.top, pointerId: e.pointerId, pageRect });
                           setGuide({ page: pf.page, leftPx: pf.left * (pageRect.width || 1), topPx: pf.top * (pageRect.height || 1), widthPx: pf.width * (pageRect.width || 1), heightPx: pf.height * (pageRect.height || 1) });
                         }}
@@ -486,6 +492,7 @@ const PDFViewer: React.FC<PDFViewerProps> = ({ file }) => {
                               const pageRect = pageEl ? pageEl.getBoundingClientRect() : new DOMRect();
                               const startX = e.clientX;
                               const startY = e.clientY;
+                              isDraggingRef.current = true;
                               setResizing({ id: pf.id, startX, startY, initWidth: pf.width, initHeight: pf.height, pointerId: e.pointerId, pageRect });
                               setGuide({ page: pf.page, leftPx: pf.left * (pageRect.width || 1), topPx: pf.top * (pageRect.height || 1), widthPx: pf.width * (pageRect.width || 1), heightPx: pf.height * (pageRect.height || 1) });
                             }}
