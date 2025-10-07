@@ -10,11 +10,13 @@ export default defineConfig({
     port: 3000,        // change port
   },
    optimizeDeps: {
-    include: ['react-pdf', 'pdfjs-dist']
+    include: ['react', 'react-dom', 'react-pdf', 'pdfjs-dist', 'warning', 'tiny-invariant', 'pako', '@pdf-lib/standard-fonts']
   },
   build: {
     commonjsOptions: {
-      include: [/react-pdf/, /pdfjs-dist/]
+      include: [/react/, /react-dom/, /react-pdf/, /pdfjs-dist/, /warning/, /tiny-invariant/, /pako/, /@pdf-lib/],
+      // allow transforming mixed ESM/CJS modules so Rollup can detect named exports
+      transformMixedEsModules: true
     }
   }
 })
